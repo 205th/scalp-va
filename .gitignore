@@ -1,0 +1,6 @@
+# Файлы, которые создаёт программа при работе
+startup.log
+algos_signals.csv
+__pycache__/
+*.pyc
+.cartel_write_test
