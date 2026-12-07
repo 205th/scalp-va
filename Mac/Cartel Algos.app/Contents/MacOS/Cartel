@@ -1,0 +1,49 @@
+#!/bin/bash
+# Finder-compatible launch; no administrator privileges or system pip writes.
+set -u
+BASE="$(cd "$(dirname "$0")/../Resources" && pwd)"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+export CARTEL_DATA_DIR="$HOME/Library/Application Support/Cartel Algos"
+DATA="$CARTEL_DATA_DIR"
+mkdir -p "$DATA" || exit 1
+LOG="$DATA/startup.log"
+: > "$LOG"
+alert() {
+  /usr/bin/osascript - "$1" <<'APPLESCRIPT'
+on run argv
+  display dialog (item 1 of argv) with title "CARTEL ALGOS" buttons {"OK"} default button "OK" with icon caution
+end run
+APPLESCRIPT
+}
+valid() { [ -x "$1" ] && "$1" -c 'import sys, tkinter, venv; assert sys.version_info >= (3,10)' >> "$LOG" 2>&1; }
+PY=''
+VENV="$DATA/venv"
+if valid "$VENV/bin/python"; then
+  PY="$VENV/bin/python"
+else
+  for v in 3.13 3.12 3.11 3.10 3.14 3.15; do
+    for candidate in "/Library/Frameworks/Python.framework/Versions/$v/bin/python$v" "/opt/homebrew/bin/python$v" "/usr/local/bin/python$v"; do
+      if valid "$candidate"; then PY="$candidate"; break 2; fi
+    done
+  done
+  if [ -z "$PY" ]; then
+    for candidate in "$(command -v python3 2>/dev/null || true)" "$(command -v python 2>/dev/null || true)"; do
+      if [ -n "$candidate" ] && [ "$candidate" != /usr/bin/python3 ] && valid "$candidate"; then PY="$candidate"; break; fi
+    done
+  fi
+  if [ -z "$PY" ]; then
+    alert 'Не найден Python 3.10+ с Tkinter. Установи Python для macOS с python.org/downloads/macos/ (например, 3.12 или 3.13). Затем открой CARTEL ещё раз. Журнал: Library/Application Support/Cartel Algos/startup.log'
+    exit 1
+  fi
+  echo "Base Python: $PY" >> "$LOG"
+  if ! "$PY" -m venv "$VENV" >> "$LOG" 2>&1 || ! valid "$VENV/bin/python"; then
+    alert 'Не удалось создать окружение Python. Открой журнал startup.log в папке Library/Application Support/Cartel Algos.'
+    exit 1
+  fi
+  PY="$VENV/bin/python"
+fi
+cd "$DATA" || exit 1
+"$PY" "$BASE/bootstrap.py" >> "$LOG" 2>&1
+rc=$?
+if [ "$rc" -ne 0 ]; then alert 'Ошибка запуска CARTEL. Пришли startup.log из папки Library/Application Support/Cartel Algos.'; fi
+exit "$rc"
