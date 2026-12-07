@@ -329,7 +329,11 @@ def setup_dpi():
         except Exception: pass
 
 def dark_titlebar(root):
-    """Dark window title bar on Windows 10 (20H1+) and 11; silently ignored elsewhere."""
+    """Dark window title bar: Windows 10 (20H1+) / 11 via DWM, macOS via the Tk appearance hook."""
+    if sys.platform=='darwin':
+        try: root.tk.call('::tk::unsupported::MacWindowStyle','appearance',root._w,'darkaqua')  # Tk 8.6.10+
+        except Exception: pass
+        return
     if os.name!='nt': return
     try:
         import ctypes
@@ -349,8 +353,11 @@ def apply_theme(root):
     ui=pick('Segoe UI Variable Text','Segoe UI','Helvetica Neue','Arial')
     disp=pick('Segoe UI Variable Display','Segoe UI Semibold','Segoe UI','Helvetica Neue','Arial')
     mono=pick('Cascadia Mono','Consolas','Menlo','Courier New')
-    F=dict(ui=(ui,10),small=(ui,9),bold=(ui,10,'bold'),head=(ui,9,'bold'),title=(disp,17,'bold'),
-           kpi=(disp,19,'bold'),mono=(mono,9))
+    # Tk on macOS maps 1 pt to 1 logical px (72 dpi), so the same sizes look ~25% smaller than on Windows.
+    z=1.25 if sys.platform=='darwin' else 1
+    def size(n): return int(round(n*z))
+    F=dict(ui=(ui,size(10)),small=(ui,size(9)),bold=(ui,size(10),'bold'),head=(ui,size(9),'bold'),
+           title=(disp,size(17),'bold'),kpi=(disp,size(19),'bold'),mono=(mono,size(9)))
     root.configure(bg=C['bg'])
     st=ttk.Style(root); st.theme_use('clam')
     st.configure('.',background=C['bg'],foreground=C['text'],font=F['ui'],bordercolor=C['border'],
