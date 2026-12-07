@@ -1,15 +1,21 @@
 # -*- coding: utf-8 -*-
-"""CARTEL ALGOS 2.1 — public price-pattern research. No orders or credentials."""
-import asyncio, csv, math, queue, statistics, threading, time
-from collections import defaultdict
+"""CARTEL ALGOS — public price-pattern research. No orders or credentials."""
+import asyncio, csv, math, os, queue, statistics, sys, threading, time, traceback
 from pathlib import Path
 from datetime import datetime
+
+VERSION='2.1'
+# Folder for startup.log and algos_signals.csv. The launcher (bootstrap.py or the
+# macOS app) sets CARTEL_DATA_DIR; when run directly, files go next to this script.
+DATA_DIR=Path(os.environ.get('CARTEL_DATA_DIR') or Path(__file__).resolve().parent)
+if sys.platform=='darwin': FONT,MONO='Helvetica Neue','Menlo'
+else: FONT,MONO='Segoe UI','Consolas'
 
 EXCHANGES={'AsterDex':('aster','swap'),'MEXC':('mexc','swap'),'Gate.io':('gate','swap'),
  'Bitget':('bitget','swap'),'Bybit':('bybit','swap'),'Binance':('binanceusdm','future'),
  'OKX':('okx','swap'),'KuCoin':('kucoinfutures','swap'),'BingX':('bingx','swap'),
  'BitMart':('bitmart','swap'),'Hyperliquid':('hyperliquid','swap')}
-CSV=Path(__file__).with_name('algos_signals.csv')
+CSV=DATA_DIR/'algos_signals.csv'
 DEFAULT=dict(lo=.4,hi=5.,volume=500.,minutes=30,score=75.,gap=300.,tolerance=12.,live_cap=16)
 
 def number(x):
@@ -311,12 +317,12 @@ class Engine:
 def gui():
     import tkinter as tk
     from tkinter import ttk,messagebox
-    root=tk.Tk(); root.title('CARTEL ALGOS SCANNER 2.1 | Исследование рынка'); root.geometry(f'{min(1370,root.winfo_screenwidth()-70)}x{min(880,root.winfo_screenheight()-90)}'); root.minsize(900,600); root.configure(bg='#101521')
+    root=tk.Tk(); root.title(f'CARTEL ALGOS SCANNER {VERSION} | Исследование рынка'); root.geometry(f'{min(1370,root.winfo_screenwidth()-70)}x{min(880,root.winfo_screenheight()-90)}'); root.minsize(900,600); root.configure(bg='#101521')
     style=ttk.Style(root); style.theme_use('clam')
     bg='#101521'; panel='#1a2233'; fg='#e1e6f2'; accent='#b79aff'
-    style.configure('.',background=bg,foreground=fg,font=('Segoe UI',10))
+    style.configure('.',background=bg,foreground=fg,font=(FONT,10))
     style.configure('TFrame',background=bg); style.configure('TLabel',background=bg,foreground=fg)
-    style.configure('Title.TLabel',font=('Segoe UI',20,'bold'),foreground=accent)
+    style.configure('Title.TLabel',font=(FONT,20,'bold'),foreground=accent)
     style.configure('TLabelframe',background=bg,bordercolor='#34405a'); style.configure('TLabelframe.Label',background=bg,foreground=accent)
     style.configure('TButton',background='#29344b',foreground=fg,padding=(10,5),bordercolor='#3f4b65'); style.map('TButton',background=[('active','#433b66')],foreground=[('disabled','#788398')])
     style.configure('Accent.TButton',background='#7350b9',foreground='white'); style.map('Accent.TButton',background=[('active','#8d65db'),('disabled','#394157')])
@@ -326,7 +332,7 @@ def gui():
     style.configure('Treeview.Heading',background='#29344b',foreground=fg,padding=5); style.map('Treeview.Heading',background=[('active','#433b66')])
     style.configure('TNotebook',background=bg,bordercolor='#34405a'); style.configure('TNotebook.Tab',background='#29344b',foreground=fg,padding=(12,6)); style.map('TNotebook.Tab',background=[('selected','#58418b')],foreground=[('selected','white')])
     main=ttk.Frame(root,padding=10); main.pack(fill='both',expand=True)
-    ttk.Label(main,text='CARTEL  /  ALGOS SCANNER 2.1',style='Title.TLabel').pack(anchor='w')
+    ttk.Label(main,text=f'CARTEL  /  ALGOS SCANNER {VERSION}',style='Title.TLabel').pack(anchor='w')
     ttk.Label(main,text='Повторяющиеся ценовые уровни • история свечей 1м + лента • только публичные данные').pack(anchor='w',pady=(0,5))
     sel=ttk.LabelFrame(main,text='USDT / USDC бессрочные контракты',padding=5); sel.pack(fill='x'); checks={}
     for i,name in enumerate(EXCHANGES):
@@ -334,9 +340,9 @@ def gui():
     ttk.Button(sel,text='Все',command=lambda:[v.set(True) for v in checks.values()]).grid(row=0,column=6,padx=4)
     ttk.Button(sel,text='Снять',command=lambda:[v.set(False) for v in checks.values()]).grid(row=1,column=6,padx=4)
     controls=ttk.Frame(main); controls.pack(fill='x',pady=6); fields={}
-    specs=[('lo','Диапазон от %',.4),('hi','до %',5),('volume','Объём от $',500),('minutes','История, мин',30),('score','Сходство от %',75),('gap','Пауза до сек',300),('tolerance','Допуск % диапазона',12),('live_cap','Лент на биржу',16)]
-    for i,(k,label,v) in enumerate(specs):
-        var=tk.StringVar(value=str(v)); fields[k]=var; ttk.Label(controls,text=label).grid(row=i//4,column=(i%4)*2,sticky='w',padx=(4,2),pady=2); ttk.Entry(controls,textvariable=var,width=9).grid(row=i//4,column=(i%4)*2+1,sticky='w')
+    specs=[('lo','Диапазон от %'),('hi','до %'),('volume','Объём от $'),('minutes','История, мин'),('score','Сходство от %'),('gap','Пауза до сек'),('tolerance','Допуск % диапазона'),('live_cap','Лент на биржу')]
+    for i,(k,label) in enumerate(specs):
+        var=tk.StringVar(value=f'{DEFAULT[k]:g}'); fields[k]=var; ttk.Label(controls,text=label).grid(row=i//4,column=(i%4)*2,sticky='w',padx=(4,2),pady=2); ttk.Entry(controls,textvariable=var,width=9).grid(row=i//4,column=(i%4)*2+1,sticky='w')
     bar=ttk.Frame(main); bar.pack(fill='x'); msg=tk.StringVar(value='Нажми «Запустить».'); ttk.Label(bar,textvariable=msg).pack(side='left'); sound=tk.BooleanVar(value=True); ttk.Checkbutton(bar,text='Звук',variable=sound).pack(side='right')
     ttk.Button(bar,text='Справка',command=lambda:messagebox.showinfo('Как пользоваться','1. Выбери биржи и диапазон цен.\n2. Нажми Запустить.\n3. Кандидаты — рисунок по свечам; Подтверждённые — рисунок и лента сделок.\n4. Выбери строку для просмотра графика.\nСходство — оценка рисунка, не вероятность прибыли. Реальных ордеров нет.')).pack(side='right',padx=4)
     out=queue.Queue(maxsize=2); stop=threading.Event(); thread=None; current_charts={}; current_rows={}; previous=set(); closing=False
@@ -374,7 +380,7 @@ def gui():
     for tree in (candidates,signals):tree.tag_configure('confirmed',foreground='#55dfa1')
     graph_label=tk.StringVar(value='Выбери монету в таблице: график свечей и границы'); ttk.Label(lower,textvariable=graph_label).pack(anchor='w')
     canvas=tk.Canvas(lower,bg='#101722',height=205,highlightthickness=0); canvas.pack(fill='both',expand=True)
-    log=tk.Text(main,height=3,wrap='none',state='disabled',bg='#1a2233',fg='#d6def1',relief='flat',font=('Consolas',9)); log.pack(fill='x',pady=(4,0))
+    log=tk.Text(main,height=3,wrap='none',state='disabled',bg='#1a2233',fg='#d6def1',relief='flat',font=(MONO,9)); log.pack(fill='x',pady=(4,0))
     selected=[None]; sort_col=['score']; descending=[True]
     def sort_by(col):
         if sort_col[0]==col:descending[0]=not descending[0]
@@ -455,4 +461,18 @@ def gui():
         closing=True; stop.set(); root.destroy()
     root.protocol('WM_DELETE_WINDOW',close); root.after(500,tick); root.mainloop()
 
-if __name__=='__main__': gui()
+def report_crash():
+    """Under pythonw there is no console: keep the traceback in startup.log and show it."""
+    err=traceback.format_exc()
+    try:
+        with (DATA_DIR/'startup.log').open('a',encoding='utf-8') as f: f.write(err)
+    except OSError: pass
+    if os.name=='nt':
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None,'Сбой сканера. Подробности в startup.log:\n'+err[-900:],'CARTEL ALGOS',16)
+    else: print(err,file=sys.stderr)
+
+if __name__=='__main__':
+    try: gui()
+    except Exception:
+        report_crash(); sys.exit(1)
