@@ -53,9 +53,10 @@ LOG=DATA/'startup.log'
 VENV=Path(os.environ.get('CARTEL_VENV') or app_home()/'venv')
 
 try:
-    from scanner import VERSION
+    import scanner as ui  # stdlib-only at import time: version and the shared dark theme
+    VERSION=ui.VERSION
 except Exception:
-    VERSION=''
+    ui=None; VERSION=''
 
 def in_venv():
     return sys.prefix!=getattr(sys,'base_prefix',sys.prefix)
@@ -80,19 +81,29 @@ def open_log_file():
 def main():
     import tkinter as tk
     from tkinter import ttk, messagebox
-    if sys.platform=='darwin': font,mono='Helvetica Neue','Menlo'
-    else: font,mono='Segoe UI','Consolas'
-    title=('CARTEL ALGOS '+VERSION).strip()
-    root=tk.Tk(); root.title('CARTEL • Запуск'); root.geometry('620x365'); root.minsize(540,320)
-    root.configure(bg='#101521')
-    st=ttk.Style(root); st.theme_use('clam'); st.configure('TFrame',background='#101521'); st.configure('TLabel',background='#101521',foreground='#e5e9f4',font=(font,10)); st.configure('Title.TLabel',foreground='#b79aff',font=(font,22,'bold')); st.configure('TButton',font=(font,10),padding=6); st.configure('Horizontal.TProgressbar',background='#9463df',troughcolor='#293146')
-    frame=ttk.Frame(root,padding=20); frame.pack(fill='both',expand=True)
-    ttk.Label(frame,text=title,style='Title.TLabel').pack(anchor='w')
-    status=tk.StringVar(value='Проверяем Python и библиотеки…'); ttk.Label(frame,textvariable=status).pack(anchor='w',pady=(8,8))
-    ttk.Label(frame,text='Python '+sys.version.split()[0],wraplength=550).pack(anchor='w')
-    bar=ttk.Progressbar(frame,mode='indeterminate'); bar.pack(fill='x',pady=12); bar.start(12)
-    txt=tk.Text(frame,height=7,bg='#1a2233',fg='#d6def1',font=(mono,9),relief='flat',wrap='word',state='disabled'); txt.pack(fill='both',expand=True)
-    buttons=ttk.Frame(frame); buttons.pack(fill='x',pady=(10,0))
+    if ui: ui.setup_dpi()
+    root=tk.Tk(); root.title('CARTEL • Запуск')
+    if ui:
+        px,F=ui.apply_theme(root); C=ui.C; ui.dark_titlebar(root)
+    else:  # scanner.py could not be imported: plain dark fallback
+        def px(v): return int(v)
+        C=dict(bg='#0e1016',surface='#161923',accent='#7c5cff',muted='#8a92a6',faint='#5c6479',text='#e7e9f0')
+        F=dict(ui=('Segoe UI',10),small=('Segoe UI',9),title=('Segoe UI',17,'bold'),mono=('Consolas',9))
+        root.configure(bg=C['bg']); ttk.Style(root).theme_use('clam')
+        for s in ('TFrame','TLabel'): ttk.Style(root).configure(s,background=C['bg'],foreground=C['text'])
+    root.geometry(f'{px(640)}x{px(390)}'); root.minsize(px(540),px(330))
+    frame=ttk.Frame(root,padding=(px(24),px(20))); frame.pack(fill='both',expand=True)
+    line=ttk.Frame(frame); line.pack(anchor='w')
+    ttk.Label(line,text='CARTEL',style='Title.TLabel',foreground=C['accent']).pack(side='left')
+    ttk.Label(line,text='  Algos Scanner',style='Title.TLabel').pack(side='left')
+    if VERSION: tk.Label(line,text='v'+VERSION,bg=C.get('raised',C['surface']),fg=C['muted'],font=F['small'],padx=px(7)).pack(side='left',padx=(px(10),0),pady=(px(5),0))
+    status=tk.StringVar(value='Проверяем Python и библиотеки…')
+    ttk.Label(frame,textvariable=status,font=F['ui']).pack(anchor='w',pady=(px(14),px(2)))
+    ttk.Label(frame,text='Python '+sys.version.split()[0]+'  ·  '+sys.executable,foreground=C['faint'],font=F['small'],wraplength=px(580)).pack(anchor='w')
+    bar=ttk.Progressbar(frame,mode='indeterminate'); bar.pack(fill='x',pady=(px(14),px(12))); bar.start(12)
+    box=tk.Frame(frame,bg=C['surface'],highlightthickness=1,highlightbackground=C.get('border',C['surface'])); box.pack(fill='both',expand=True)
+    txt=tk.Text(box,height=7,bg=C['surface'],fg=C['muted'],font=F['mono'],relief='flat',bd=0,wrap='word',state='disabled',highlightthickness=0,padx=px(10),pady=px(8)); txt.pack(fill='both',expand=True)
+    buttons=ttk.Frame(frame); buttons.pack(fill='x',pady=(px(14),0))
     q=queue.Queue(); result=[None]; running=[True]; canceled=[False]; proc=[None]
     def put(s): q.put(('line',str(s)))
     def work():
