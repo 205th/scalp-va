@@ -1,0 +1,12 @@
+# Переводы строк: не зависят от core.autocrlf у разработчика.
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.plist text eol=lf
+*.command text eol=lf
+Mac/Cartel?Algos.app/Contents/MacOS/* text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# VBS хранится в UTF-16 LE (так WSH читает кириллицу) — git не должен его трогать.
+*.vbs binary
