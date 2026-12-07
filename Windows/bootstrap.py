@@ -81,6 +81,7 @@ def open_log_file():
 def main():
     import tkinter as tk
     from tkinter import ttk, messagebox
+    title=('CARTEL ALGOS '+VERSION).strip()
     if ui: ui.setup_dpi()
     root=tk.Tk(); root.title('CARTEL • Запуск')
     if ui:

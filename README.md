@@ -202,9 +202,9 @@ scalp-va/
 │  ├─ bootstrap.py           ← окно «Запуск»: создаёт venv, ставит CCXT, пишет startup.log, запускает сканер
 │  ├─ scanner.py             ← сканер: алгоритм + интерфейс (версия — константа VERSION)
 │  └─ README.txt             ← краткая инструкция для пользователя (кладётся в архив)
-└─ Mac/                      ← версия для macOS (не проверена, в работе)
-   ├─ Cartel Algos.app/      ← приложение: bash-лаунчер + копии bootstrap.py и scanner.py
-   ├─ Start Cartel.command   ← запасной запуск
+└─ Mac/                      ← версия для macOS (на реальном Mac не проверена)
+   ├─ Cartel Algos.app/      ← приложение: bash-лаунчер Contents/MacOS/Cartel + точные копии bootstrap.py и scanner.py
+   ├─ Start Cartel.command   ← запасной запуск (вызывает лаунчер из .app)
    └─ README.txt
 ```
 
@@ -248,19 +248,49 @@ py -3 bootstrap.py      &REM как у пользователя
 | `candle_evidence`, `candle_pattern` | Проверка и оценка рисунка по свечам. |
 | `trade_rows`, `trade_evidence` | Нормализация сделок и проверка рисунка лентой. |
 | `Engine` | Асинхронный движок: обход рынков, управление лентами, статусы, запись CSV. Работает в отдельном потоке, передаёт снимки в GUI через `queue`. |
-| `C`, `apply_theme`, `setup_dpi`, `dark_titlebar` | Общая тёмная тема (палитра, стили ttk, шрифты, масштаб под DPI, тёмный заголовок окна в Windows 10/11). Использует и `bootstrap.py`. Цвета меняются в словаре `C`. |
+| `C`, `apply_theme`, `setup_dpi`, `dark_titlebar` | Общая тёмная тема (палитра, стили ttk, шрифты, масштаб под DPI, тёмный заголовок окна в Windows 10/11 и macOS, крупнее шрифты на macOS). Использует и `bootstrap.py`. Цвета меняются в словаре `C`. |
 | `gui` | Интерфейс на Tkinter, без сторонних библиотек. |
 
 **Важно про две копии кода.** Эталон — `Windows/scanner.py` и `Windows/bootstrap.py`.
-Они кроссплатформенные: шрифты выбираются по ОС, поддерживается `CARTEL_DATA_DIR`,
-журнал на macOS открывается через `open`. В `Mac/Cartel Algos.app/Contents/Resources/`
-пока лежат **старые копии**. При обновлении Mac-версии их нужно заменить файлами
-из `Windows/`.
+Они кроссплатформенные: шрифты, размеры и тёмный заголовок окна выбираются по ОС,
+поддерживается `CARTEL_DATA_DIR`, журнал на macOS открывается через `open`.
+В `Mac/Cartel Algos.app/Contents/Resources/` лежат **точные копии** этих файлов
+(приложению macOS нужен код внутри `.app`). После любой правки в `Windows/` скопируйте
+файлы в Mac-версию:
+
+```powershell
+Copy-Item Windows\scanner.py, Windows\bootstrap.py "Mac\Cartel Algos.app\Contents\Resources\" -Force
+```
+
+Номер версии меняется в двух местах: `VERSION` в `scanner.py` и
+`CFBundleShortVersionString` / `CFBundleVersion` в `Mac/Cartel Algos.app/Contents/Info.plist`.
 
 ---
 
 ## macOS
 
-Версия для macOS лежит в папке `Mac/`, инструкция — `Mac/README.txt`. На реальном Mac
-и живых биржах она пока **не проверялась**. Данные и журнал там хранятся в
-`~/Library/Application Support/Cartel Algos`.
+Версия для macOS лежит в папке `Mac/`, инструкция для пользователя — `Mac/README.txt`.
+Код и интерфейс те же, что на Windows (тёмная тема, те же вкладки, плитки и график).
+
+**Нужно:** macOS 10.15+, Python 3.10+ с python.org (Tkinter входит) или Homebrew-Python
+вместе с `python-tk` той же версии. Python от Apple (`/usr/bin/python3`) не используется:
+в нём старый Tk.
+
+**Запуск:** двойной щелчок по `Cartel Algos.app`. Приложение не подписано, поэтому при
+первом запуске macOS попросит подтверждение: Системные настройки → Конфиденциальность
+и безопасность → «Открыть всё равно», или правый щелчок → «Открыть».
+Запасной запуск — `Start Cartel.command` рядом с приложением.
+
+**Цепочка запуска:** `Contents/MacOS/Cartel` (bash) → ищет Python 3.10+ с Tkinter
+(python.org, Homebrew, `PATH`) → создаёт venv в `~/Library/Application Support/Cartel Algos/venv`
+(при повреждении пересоздаёт с `--clear`) → запускает `Resources/bootstrap.py` внутри venv →
+CCXT ставится в venv → сканер открывается в том же процессе. Если что-то упало,
+лаунчер показывает окно с ошибкой.
+
+**Файлы:** `startup.log`, `algos_signals.csv` и `venv` лежат в
+`~/Library/Application Support/Cartel Algos` (в Finder: Cmd+Shift+G).
+Журнал дописывается при каждом запуске, после 1 МБ начинается заново, как на Windows.
+
+**Статус:** на реальном Mac и живых биржах версия пока **не проверялась**. Проверено
+на Windows: синтаксис shell-скриптов, работа общего кода в режиме «уже внутри venv»
+(так его запускает лаунчер Mac) и код темы при `sys.platform == 'darwin'`.
