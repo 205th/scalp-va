@@ -130,7 +130,8 @@ def main():
                 def pip(exe,*extra):
                     q.put(('status','Установка CCXT — требуется интернет…'))
                     return run(exe,['-m','pip','install','--disable-pip-version-check',*extra,CCXT_REQ])
-                if not (BASE/'scanner.py').is_file():raise RuntimeError('Не найден scanner.py. Распакуйте весь архив.')
+                if not (BASE/'scanner.py').is_file() or not (BASE/'cartel'/'engine.py').is_file():
+                    raise RuntimeError('Не найден scanner.py или папка cartel. Распакуйте весь архив, включая папки.')
                 here=console_python(sys.executable)
                 target=here
                 if not in_venv():

@@ -4,3 +4,4 @@ algos_signals.csv
 __pycache__/
 *.pyc
 .cartel_write_test
+signals_*.csv
