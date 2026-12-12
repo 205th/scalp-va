@@ -4,4 +4,4 @@
 Modules import only the standard library at import time; ccxt is loaded inside the
 asyncio engine, so bootstrap.py can import the package before CCXT is installed.
 """
-VERSION='3.0'
+VERSION='3.1'
