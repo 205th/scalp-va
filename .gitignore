@@ -5,3 +5,5 @@ __pycache__/
 *.pyc
 .cartel_write_test
 signals_*.csv
+settings.json
+settings.tmp

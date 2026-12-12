@@ -8,7 +8,7 @@ from .common import number
 
 ID='s2'; TITLE='2 · Отставание DEX от CEX'; SHORT='2 · Лаг DEX'
 DESC='CEX (Bybit, OKX) — «истина», perp-DEX (AsterDex, Hyperliquid) догоняет. Время — по часам этого компьютера.'
-PARAMS=[('pairs','Пар на DEX',15,1,60,True),('min_pct','Порог от, %',.3,.01,10,False),('margin','Запас к комиссиям, %',.05,0,5,False),
+PARAMS=[('pairs','Пар на DEX',10,1,60,True),('min_pct','Порог от, %',.3,.01,10,False),('margin','Запас к комиссиям, %',.05,0,5,False),
         ('lag_lo','Лаг от, сек',.4,0,10,False),('lag_hi','Лаг до, сек',3.,.2,10,False),('corr','Корреляция от',.15,0,1,False),
         ('window','Окно анализа, мин',5,1,30,True),('converge','Схождение за, сек',30,5,600,True)]
 COLUMNS=[('pair','Пара',150,'w',None),('cex','CEX',70,'w',None),('dex','DEX',90,'w',None),
@@ -69,15 +69,16 @@ def lag_stats(cex,dex,now,cfg,thr):
 
 # ---------------------------------------------------------------- scanner --
 async def run(hub,cfg):
-    truth=hub.connected(common.CEX_TRUTH); dexes=hub.connected(common.DEX)
+    truth=hub.connected(common.CEX_TRUTH) or hub.connected(common.TRUTH_FALLBACK)[:1]; dexes=hub.connected(common.DEX)
     if not truth or not dexes:
-        hub.notes[ID]=('Нужны подключённые CEX (Bybit или OKX) и DEX (AsterDex или Hyperliquid). '
+        hub.notes[ID]=('Нужны подключённые CEX (Bybit или OKX; запасной вариант — Binance, Bitget, Gate.io) и хотя бы одна DEX. '
                        f'Сейчас CEX: {", ".join(truth) or "нет"}; DEX: {", ".join(dexes) or "нет"}.'); return
     pairs=[]
     for dn in dexes:
-        dex=hub.ex[dn]
-        try: tk=await common.tickers(dex)
-        except Exception as e: hub.progress[ID][dn]='тикеры: '+str(e)[:80]; tk={}
+        dex=hub.ex[dn]; tk={}
+        if dex.has.get('fetchTickers'):
+            try: tk=await common.tickers(dex,common.symbols_arg(dn,hub.perps[dn]))
+            except Exception as e: hub.progress[ID][dn]='тикеры: '+str(e)[:80]
         by_base={}
         for s,m in hub.perps[dn].items():
             b,mult=common.base_key(m,dn); by_base.setdefault(b,(s,mult,common.quote_volume(tk.get(s,{}),m) or 0))
@@ -131,6 +132,7 @@ async def run(hub,cfg):
                 side='LONG DEX' if st['div']<0 else 'SHORT DEX'
                 with_cex=(st['cex_move']>0)==(st['div']<0) and abs(st['cex_move'])>0
                 reasons=[]
+                if abs(st['div'])>=10: reasons.append('цены не совпадают — вероятно, разные токены с одним тикером')
                 if abs(st['div'])<=thr: reasons.append('расхождение ниже порога')
                 if not cfg['lag_lo']<=st['lag']<=cfg['lag_hi'] or st['corr']<cfg['corr']: reasons.append('лаг не подтверждён')
                 if not with_cex: reasons.append('не по движению CEX')

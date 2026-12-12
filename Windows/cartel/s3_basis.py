@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Strategy 3 — the same asset at different prices: perp/perp across exchanges and spot/perp
 on one exchange. Long the cheap leg, short the expensive leg, earn the convergence."""
+import asyncio, time
+from collections import deque
 from . import common
 from .common import number
 
@@ -9,12 +11,15 @@ DESC='Long на дешёвой площадке, short на дорогой. Сп
 PARAMS=[('min_spread','Расхождение от, %',1.,.05,50,False),('max_spread','Подозрительно от, %',20.,1,500,False),
         ('exit','Выход при, %',.3,0,5,False),('max_funding','Фандинг против нас до, %/сутки',.1,0,10,False),
         ('min_vol','Объём ноги от, $/сутки',50000.,0,1e10,False),('hold','Удержание, ч',24,1,240,True),
-        ('spot','Спот-ноги (1 — да)',1,0,1,True),('period','Обновление, сек',60,15,3600,True)]
+        ('spot','Спот-ноги (1 — да)',1,0,1,True),('vol_win','Объём за, мин (1/5/30/60)',60,1,1440,True),('period','Обновление, сек',60,15,3600,True)]
 COLUMNS=[('asset','Актив',100,'w',None),('long','Long (дешевле)',170,'w',None),('short','Short (дороже)',170,'w',None),
          ('spread','Расхождение %',110,'e','{:.2f}'),('funding','Фандинг %/сут',110,'e','{:+.3f}'),('fees','Комиссии %',90,'e','{:.2f}'),
-         ('net','Чистыми %',90,'e','{:+.2f}'),('vol','Мин. объём $',110,'e','{:,.0f}'),('status','Причина / статус',300,'w',None)]
-SORT='net'; CHART='bars'
-CSV=common.Journal('signals_s3_basis.csv',['asset','long','short','spread','funding','fees','net','vol'])
+         ('net','Чистыми %',90,'e','{:+.2f}'),('vol_p','Мин. объём за период $',160,'e','{:,.0f}'),('vol','Мин. объём $/сут',120,'e','{:,.0f}'),
+         ('status','Причина / статус',300,'w',None)]
+SORT='net'; CHART='lines'
+CSV=common.Journal('signals_s3_basis.csv',['asset','long','short','spread','funding','fees','net','vol_p','vol'])
+CHART_N=40          # pairs that get a spread history (top by net)
+CHART_REFRESH=600   # s between history/volume reloads per pair
 
 # ---------------------------------------------------------------- pure analysis --
 def funding_per_day(rate,interval_h):
@@ -61,22 +66,55 @@ def opportunities(legs,cfg):
     return out
 
 # ---------------------------------------------------------------- scanner --
+def spread_series(back,live,la,lb):
+    """Both legs in % from the first long price, and the spread between them, on one time axis."""
+    t_live=live[0][0] if live else None
+    pts=[p for p in back if t_live is None or p[0]<t_live]+list(live)
+    if len(pts)<2: return None
+    base=pts[0][1]
+    return [(f'Long {la}','green',tuple((t,(pa/base-1)*100) for t,pa,pb in pts)),
+            (f'Short {lb}','red',tuple((t,(pb/base-1)*100) for t,pa,pb in pts)),
+            ('Расхождение','amber',tuple((t,(pb/pa-1)*100) for t,pa,pb in pts))]
+
 async def run(hub,cfg):
-    funding={}; funding_at={}
-    while not hub.stop.is_set():
-        legs=[]
-        for name in hub.connected():
-            ex=hub.ex[name]; got=0
-            try:
+    tasks=set()
+    try: await scan(hub,cfg,tasks)
+    finally:
+        for t in tasks: t.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+
+async def scan(hub,cfg,tasks):
+    funding={}; funding_at={}; hist={}; busy=set(); sem=asyncio.Semaphore(6); win=common.vol_window(cfg['vol_win'])
+    async def enrich(key,a,b):
+        """5m history of both legs for the chart and the period volume of each leg."""
+        h=hist[key]
+        try:
+            async with sem:
+                end=common.now_ms()
+                async def closes(l):
+                    rows=await hub.ex[l['exchange']].fetch_ohlcv(l['symbol'],'5m',since=end-288*300000,limit=288)
+                    return {r[0]:r[4]/l['mult'] for r in common.clean_ohlcv(rows,until=end-300000)}
+                ca,cb=await asyncio.gather(closes(a),closes(b))
+                h['back']=[(t,ca[t],cb[t]) for t in sorted(set(ca)&set(cb))]
+                va,vb=await asyncio.gather(*(common.period_volume(hub.ex[l['exchange']],l['exchange'],l['market'],win) for l in (a,b)))
+                h['vol_p']=min(va,vb)
+        except asyncio.CancelledError: raise
+        except Exception: pass
+        finally:
+            h['at']=time.time(); busy.discard(key)
+    async def quotes(name):
+        ex=hub.ex[name]; got=0; legs=[]
+        if not ex.has.get('fetchTickers'): hub.progress[ID][name]='биржа не отдаёт котировки списком'; return legs
+        try:
                 kinds=[('perp',hub.perps[name],'swap')]+([('spot',hub.spots[name],'spot')] if cfg['spot'] and hub.spots[name] else [])
                 if ex.has.get('fetchFundingRates') and common.now_ms()-funding_at.get(name,0)>300000:
                     try:
-                        fr=await ex.fetch_funding_rates(list(hub.perps[name]) if name=='Hyperliquid' else None)
+                        fr=await ex.fetch_funding_rates(common.symbols_arg(name,hub.perps[name]))
                         funding[name]={s:(number(f.get('fundingRate')),interval_h(f.get('interval'))) for s,f in fr.items()}
                         funding_at[name]=common.now_ms()
                     except Exception as e: hub.progress[ID][name]='фандинг: '+str(e)[:60]
                 for kind,markets,typ in kinds:
-                    tk=await common.tickers(ex,list(markets) if name=='Hyperliquid' else None,typ)
+                    tk=await common.tickers(ex,common.symbols_arg(name,markets),typ)
                     for s,t in tk.items():
                         m=markets.get(s)
                         if not m: continue
@@ -85,24 +123,36 @@ async def run(hub,cfg):
                         if not (bid>0 and ask>0) and last>0: bid=ask=last  # some venues give no book in bulk
                         if not (0<bid<=ask*1.2): continue
                         f,iv=funding.get(name,{}).get(s,(0.,8.))
-                        legs.append(dict(asset=asset,exchange=name,kind=kind,symbol=s,bid=bid/mult,ask=ask/mult,vol=common.quote_volume(t,m),
+                        legs.append(dict(asset=asset,exchange=name,kind=kind,symbol=s,market=m,mult=mult,bid=bid/mult,ask=ask/mult,vol=common.quote_volume(t,m),
                                          funding=f if kind=='perp' else 0.,interval=iv,taker=common.fee(ex,m,'taker')))
                         got+=1
                 hub.progress[ID][name]=f'котировок {got}'
-            except Exception as e:
-                hub.progress[ID][name]='ошибка: '+str(e).split('\n')[0][:90]
-        ops=opportunities(legs,cfg)
-        keep=set()
-        for o in ops:
-            if o['spread']<cfg['min_spread']*.5: continue  # show near misses, hide noise
+        except asyncio.CancelledError: raise
+        except Exception as e:
+            hub.progress[ID][name]='ошибка: '+str(e).split('\n')[0][:90]
+        return legs
+    while not hub.stop.is_set():
+        legs=[l for part in await asyncio.gather(*(quotes(n) for n in hub.connected())) for l in part]
+        ops=[o for o in opportunities(legs,cfg) if o['spread']>=cfg['min_spread']*.5]  # show near misses, hide noise
+        ops.sort(key=lambda o:(not o['ok'],-o['net']))
+        keep=set(); now=time.time()
+        for n,o in enumerate(ops):
             key=(o['asset'],o['long'],o['short']); keep.add(key)
-            ls=sorted(o.pop('legs'),key=lambda l:l['ask']); a,b=o.pop('pick')
-            mid=sorted((l['bid']+l['ask'])/2 for l in ls)[len(ls)//2]
-            bars=[(f'{l["exchange"]} {"спот" if l["kind"]=="spot" else "фьюч"}',((l['bid']+l['ask'])/2/mid-1)*100,
-                   'green' if l is a else 'red' if l is b else 'muted') for l in ls]
-            hub.put(ID,key,o,dict(kind='bars',title=f'{o["asset"]}: цены по площадкам',sub='отклонение от медианы, %; зелёная — long, красная — short',bars=bars))
+            o.pop('legs'); a,b=o.pop('pick')
+            h=hist.setdefault(key,dict(back=[],live=deque(maxlen=2000),at=0.,vol_p=None))
+            h['live'].append((common.now_ms(),(a['bid']+a['ask'])/2,(b['bid']+b['ask'])/2))
+            if n<CHART_N and key not in busy and now-h['at']>CHART_REFRESH:
+                busy.add(key); t=asyncio.create_task(enrich(key,a,b)); tasks.add(t); t.add_done_callback(tasks.discard)
+            o['vol_p']=h['vol_p']
+            la=f'{a["exchange"]} {"спот" if a["kind"]=="spot" else "фьюч"}'; lb=f'{b["exchange"]} фьюч'
+            series=spread_series(h['back'],h['live'],la,lb)
+            chart=dict(kind='lines',title=f'{o["asset"]}: {la} vs {lb}',
+                       sub=f'цены в % от начала и расхождение (жёлтая); сейчас {o["spread"]:.2f}%'+('' if h['back'] else ' · история догружается'),
+                       series=series) if series else None
+            hub.put(ID,key,o,chart)
             if CSV.signal(key,o,o['ok']): hub.note(f'S3 {o["asset"]}: {o["spread"]:.2f}% {o["long"]} → {o["short"]}')
         for key in [k for k in hub.rows[ID] if k not in keep]: hub.drop(ID,key)
+        for key in [k for k in hist if k not in keep and k not in busy]: del hist[key]
         hub.notes[ID]=f'Котировок: {len(legs)}, активов на 2+ площадках: {len(ops)}. Обновление раз в {cfg["period"]} с.'
         await common.sleep_unless(hub.stop,cfg['period'])
 

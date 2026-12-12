@@ -11,7 +11,7 @@ PARAMS=[('spread_lo','Спред от, %',.5,.01,50,False),('spread_hi','Спр�
         ('vol_lo','Объём от, $/мин',100.,0,1e7,False),('vol_hi','Объём до, $/мин',50000.,1,1e9,False),
         ('minutes','История, мин',30,5,120,True),('score','Сходство от, %',75.,0,100,False),
         ('int_lo','Интервал сделок от, сек',1.,0,600,False),('int_hi','Интервал до, сек',60.,1,3600,False),
-        ('tolerance','Допуск, % диапазона',12.,1,30,False),('drop','Падение частоты, %',50.,1,99,False)]
+        ('tolerance','Допуск, % диапазона',12.,1,30,False),('drop','Падение частоты, %',80.,1,99,False)]
 COLUMNS=[('exchange','Биржа',100,'w',None),('symbol','Контракт',160,'w',None),
          ('spread','Спред %',80,'e','{:.2f}'),('range','Диапазон %',90,'e','{:.2f}'),('score','Сходство %',90,'e','{:.0f}'),
          ('vol_min','Объём $/мин',100,'e','{:,.0f}'),('tpm','Сделок/мин',90,'e','{:.1f}'),('interval','Интервал, с',90,'e','{:.1f}'),
@@ -107,7 +107,7 @@ async def run(hub,cfg):
     hub.notes[ID]='Свечи 1м по всем бессрочным контрактам → стакан и лента для кандидатов.'
     async def scan(name):
         ex=hub.ex[name]; markets=hub.perps[name]; cycle=0
-        if not ex.has.get('fetchOHLCV'): hub.progress[ID][name]='нет API свечей'; return
+        if not ex.has.get('fetchOHLCV'): hub.progress[ID][name]='нет публичных свечей'; return
         while not hub.stop.is_set():
             cycle+=1; done=errors=0; total=len(markets)
             order=sorted(markets,key=lambda s:(name,s) not in hub.rows[ID])  # re-check known candidates first

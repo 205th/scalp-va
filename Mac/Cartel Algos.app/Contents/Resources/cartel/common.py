@@ -8,10 +8,18 @@ from pathlib import Path
 EXCHANGES={'AsterDex':('aster','swap'),'MEXC':('mexc','swap'),'Gate.io':('gate','swap'),
  'Bitget':('bitget','swap'),'Bybit':('bybit','swap'),'Binance':('binanceusdm','future'),
  'OKX':('okx','swap'),'KuCoin':('kucoinfutures','swap'),'BingX':('bingx','swap'),
- 'BitMart':('bitmart','swap'),'Hyperliquid':('hyperliquid','swap')}
+ 'BitMart':('bitmart','swap'),'Hyperliquid':('hyperliquid','swap'),
+ 'Lighter':('lighter','swap'),'Paradex':('paradex','swap'),'Extended':('extended','swap'),'ApeX':('apex','swap'),
+ 'Pacifica':('pacifica','swap'),'WOOFi Pro':('woofipro','swap'),'GRVT':('grvt','swap'),'dYdX':('dydx','swap'),'Nado':('nado','swap')}
 CEX_TRUTH=('Bybit','OKX')            # strategy 2: price source ("truth")
-DEX=('AsterDex','Hyperliquid')       # strategy 2: perp DEX that may lag
+TRUTH_FALLBACK=('Binance','Bitget','Gate.io')  # used only when neither Bybit nor OKX is reachable
+DEX=('AsterDex','Hyperliquid','Lighter','Paradex','Extended','ApeX','Pacifica','WOOFi Pro','GRVT','dYdX','Nado')  # perp DEX that may lag
 QUOTES=('USDT','USDC')
+PERP_QUOTES=QUOTES+('USD','USDT0')   # Paradex quotes in USD (settles USDC), Nado in USDT0
+SYMBOLS_REQUIRED=('Hyperliquid',)    # fetch_tickers needs an explicit symbol list
+PRIVATE_OHLCV=('WOOFi Pro',)         # candles only with an API key: strategies 1, 4, 5 skip it
+# Candle volume is in contracts on these venues: multiply by contractSize to get the base amount
+CONTRACT_VOLUME=('Gate.io','OKX','MEXC','KuCoin','BitMart')
 DEFAULT_FEE={'taker':.0006,'maker':.0002}  # used only when the exchange reports no fee
 
 DATA_DIR=Path(os.environ.get('CARTEL_DATA_DIR') or Path(__file__).resolve().parent.parent)
@@ -54,7 +62,7 @@ def base_key(market,exchange=''):
 
 def perp_markets(ex):
     return {m['symbol']:m for m in ex.markets.values() if m.get('swap') and m.get('linear') and m.get('active') is not False
-            and m.get('quote') in QUOTES and m.get('settle') in QUOTES}
+            and m.get('quote') in PERP_QUOTES and m.get('settle') in PERP_QUOTES}
 
 def spot_markets(ex):
     return {m['symbol']:m for m in ex.markets.values() if m.get('spot') and m.get('active') is not False and m.get('quote') in QUOTES}
@@ -70,7 +78,9 @@ def make_exchange(name):
     import ccxt.pro as pro, ccxt.async_support as rest
     cls=getattr(pro,ident,None) or getattr(rest,ident,None)
     if cls is None: raise LookupError(f'нет в установленной CCXT {ccxt_version()}')
-    return cls({'enableRateLimit':True,'timeout':20000,'options':{'defaultType':kind}})
+    ex=cls({'enableRateLimit':True,'timeout':20000,'options':{'defaultType':kind}})
+    if name in PRIVATE_OHLCV: ex.has['fetchOHLCV']=False   # candles need an API key there
+    return ex
 
 TF_MS={'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1d':86400000}
 
@@ -133,6 +143,29 @@ def quote_volume(t,market=None):
     bv=number(t.get('baseVolume')); px=number(t.get('last') or t.get('close'))
     if bv>0 and px>0 and (market is None or number(market.get('contractSize') or 1)==1): return bv*px
     return None
+
+def symbols_arg(name,markets):
+    return list(markets) if name in SYMBOLS_REQUIRED else None
+
+def candle_usd(rows,name,market):
+    """Dollar volume of candles: volume x close, in contracts on some venues (x contractSize)."""
+    cs=number(market.get('contractSize') or 1) if name in CONTRACT_VOLUME else 1.
+    return sum(r[5]*r[4] for r in rows)*(cs or 1.)
+
+VOL_WINDOWS=(1,5,15,30,60,240,1440)
+def vol_window(minutes):
+    """Snap a requested window to the nearest supported one."""
+    return min(VOL_WINDOWS,key=lambda w:abs(w-minutes))
+
+def window_label(minutes):
+    return f'{minutes} мин' if minutes<60 else f'{minutes//60} ч' if minutes<1440 else 'сутки'
+
+async def period_volume(ex,name,market,minutes):
+    """$ volume over the last `minutes` closed minutes, from candles (the same way a terminal sums it)."""
+    tf='1m' if minutes<=30 else '5m' if minutes<=240 else '1h'
+    step=TF_MS[tf]; n=max(1,minutes*60000//step); end=now_ms()
+    rows=clean_ohlcv(await ex.fetch_ohlcv(market['symbol'],tf,since=end-(n+2)*step,limit=n+2),until=end-step)
+    return candle_usd(rows[-n:],name,market)
 
 def is_rate_limit(err):
     s=str(err).lower()

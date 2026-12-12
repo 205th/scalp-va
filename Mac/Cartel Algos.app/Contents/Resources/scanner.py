@@ -8,6 +8,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cartel import VERSION
 from cartel.common import EXCHANGES, DATA_DIR
 
+SETTINGS=DATA_DIR/'settings.json'
+def load_settings():
+    """Exchanges, strategies and parameters from the last session; {} when absent or unreadable."""
+    import json
+    try:
+        data=json.loads(SETTINGS.read_text(encoding='utf-8'))
+        return data if isinstance(data,dict) else {}
+    except (OSError,ValueError): return {}
+
+def save_settings(data):
+    import json
+    try:
+        tmp=SETTINGS.with_suffix('.tmp'); tmp.write_text(json.dumps(data,ensure_ascii=False,indent=1),encoding='utf-8'); os.replace(tmp,SETTINGS)
+    except OSError: pass
+
 # ---------------------------------------------------------------- interface --
 # Shared dark theme: used by the scanner window and by bootstrap.py.
 C=dict(bg='#0e1016',surface='#161923',stripe='#1a1e29',surface2='#1e2230',raised='#272c3d',
@@ -120,6 +135,10 @@ def gui():
     root.geometry(f'{min(px(1480),root.winfo_screenwidth()-px(60))}x{min(px(960),root.winfo_screenheight()-px(90))}')
     root.minsize(px(1040),px(680)); dark_titlebar(root)
     COL=lambda name:C.get(name,C['text'])
+    saved=load_settings()
+    def remembered(group,key,default):
+        v=(saved.get(group) or {}).get(key) if isinstance(saved.get(group),dict) else None
+        return default if v is None or type(v)!=type(default) else v
 
     def card(parent,title=None):
         outer=tk.Frame(parent,bg=C['surface'],highlightthickness=1,highlightbackground=C['border'],highlightcolor=C['border'])
@@ -155,7 +174,7 @@ def gui():
     snap={'status':{},'progress':{},'notes':{},'rows':{},'charts':{},'logs':[]}
     start_btn=ttk.Button(actions,text='▶  Запустить',style='Accent.TButton'); start_btn.pack(side='right')
     stop_btn=ttk.Button(actions,text='■  Стоп',state='disabled'); stop_btn.pack(side='right',padx=(0,px(8)))
-    sound=tk.BooleanVar(value=True); chip(actions,'Звук',sound).pack(side='right',padx=(0,px(8)))
+    sound=tk.BooleanVar(value=saved.get('sound') is not False); chip(actions,'Звук',sound).pack(side='right',padx=(0,px(8)))
     ttk.Button(actions,text='Справка',command=lambda:messagebox.showinfo('Как пользоваться',
         '1. Выберите биржи и стратегии, при необходимости поправьте параметры на вкладках.\n2. Нажмите «Запустить».\n'
         '3. Зелёные строки — кандидаты, прошедшие все фильтры ТЗ; у остальных в последней колонке причина.\n'
@@ -172,15 +191,16 @@ def gui():
     # ---- exchanges + strategies
     top=ttk.Frame(main); top.pack(fill='x',pady=(px(12),0)); top.columnconfigure(0,weight=3); top.columnconfigure(1,weight=2)
     exc,exb,exh=card(top,'Биржи'); exc.grid(row=0,column=0,sticky='nswe',padx=(0,px(12)))
-    checks={n:tk.BooleanVar(value=n!='BitMart') for n in EXCHANGES}
+    checks={n:tk.BooleanVar(value=remembered('exchanges',n,n!='BitMart')) for n in EXCHANGES}
     link(exh,'Снять все',lambda:[v.set(False) for v in checks.values()]).pack(side='right')
     link(exh,'Выбрать все',lambda:[v.set(True) for v in checks.values()]).pack(side='right',padx=(0,px(12)))
     chips=tk.Frame(exb,bg=C['surface']); chips.pack(fill='x')
     for i,name in enumerate(EXCHANGES):
-        chip(chips,name,checks[name]).grid(row=i//6,column=i%6,padx=(0,px(8)),pady=(0,px(6)),sticky='we')
+        chip(chips,name,checks[name]).grid(row=i//7,column=i%7,padx=(0,px(8)),pady=(0,px(6)),sticky='we')
     stc,stb,sth=card(top,'Стратегии'); stc.grid(row=0,column=1,sticky='nswe')
-    enabled={m.ID:tk.BooleanVar(value=True) for m in STRATEGIES}
+    enabled={m.ID:tk.BooleanVar(value=remembered('strategies',m.ID,True)) for m in STRATEGIES}
     link(sth,'Все',lambda:[v.set(True) for v in enabled.values()]).pack(side='right')
+    link(sth,'Параметры по умолчанию',lambda:reset_params()).pack(side='right',padx=(0,px(12)))
     schips=tk.Frame(stb,bg=C['surface']); schips.pack(fill='x')
     for i,m in enumerate(STRATEGIES):
         chip(schips,m.SHORT,enabled[m.ID]).grid(row=i//3,column=i%3,padx=(0,px(8)),pady=(0,px(6)),sticky='we')
@@ -225,7 +245,7 @@ def gui():
         for i,(k,label,default,lo,hi,is_int) in enumerate(m.PARAMS):
             cell=tk.Frame(grid,bg=C['surface']); cell.grid(row=i//per,column=i%per,sticky='w',padx=(0,px(14)),pady=(0,px(4)))
             tk.Label(cell,text=label,bg=C['surface'],fg=C['muted'],font=F['small']).pack(anchor='w')
-            var=tk.StringVar(value=f'{default:g}'); st['fields'][k]=var
+            var=tk.StringVar(value=remembered('params',f'{m.ID}.{k}',f'{default:g}')); st['fields'][k]=var
             ttk.Entry(cell,textvariable=var,width=12).pack(anchor='w',pady=(px(2),0))
         st['note']=tk.StringVar(); st['prog']=tk.StringVar()
         tk.Label(top_,textvariable=st['note'],bg=C['surface'],fg=C['text'],font=F['small'],justify='left',wraplength=px(1300)).pack(anchor='w')
@@ -332,8 +352,10 @@ def gui():
             r=px(1.6)
             for t,p in d.get('dots',()):
                 if t0<=t<=t1 and lo<=p<=hi: cv.create_oval(x(t)-r,y(p)-r,x(t)+r,y(p)+r,fill=C['amber'],outline='')
-            for t,p,col in d.get('marks',()):
-                if t0<=t<=t1: cv.create_text(x(t+tf/2),y(p)-px(8),text='▼',fill=COL(col),font=F['small'])
+            for t,p,col,*side in d.get('marks',()):
+                if not t0<=t<=t1: continue
+                up=not side or side[0]>0       # above a high: ▼ pointing at it; below a low: ▲
+                cv.create_text(x(t+tf/2),y(p)+(-px(8) if up else px(8)),text='▼' if up else '▲',fill=COL(col),font=F['small'])
             for p,label,col in d.get('bands',()):
                 if not p: continue
                 cv.create_line(left,y(p),right,y(p),fill=COL(col),dash=(6,4)); tag(cv,st,y(p),f'{label} {p:.6g}',COL(col)); tagged.append(y(p))
@@ -374,9 +396,20 @@ def gui():
         x1,y1,x2,y2=cv.bbox(i); cv.tag_lower(cv.create_rectangle(x1-px(5),y1-px(1),x2+px(5),y2+px(1),fill=C['raised'],outline='',tags='hover'),i)
 
     # ---- run control
+    def remember():
+        """Persist what is on screen: exchanges, strategies, raw parameter text."""
+        save_settings(dict(version=VERSION,sound=bool(sound.get()),
+                           exchanges={n:bool(v.get()) for n,v in checks.items()},
+                           strategies={k:bool(v.get()) for k,v in enabled.items()},
+                           params={f'{sid}.{k}':v.get() for sid,st in S.items() for k,v in st['fields'].items()}))
+    def reset_params():
+        for m in STRATEGIES:
+            for k,label,default,*_ in m.PARAMS: S[m.ID]['fields'][k].set(f'{default:g}')
+        remember(); msg.set('Параметры сброшены к значениям из ТЗ.')
     def start():
         nonlocal thread,stop
         if thread and thread.is_alive(): return
+        remember()
         names=[n for n,v in checks.items() if v.get()]; cfgs={}
         if not names: messagebox.showerror('Биржи','Выберите хотя бы одну биржу.'); return
         for m in STRATEGIES:
@@ -437,7 +470,7 @@ def gui():
         root.after(1000,tick)
     def close():
         nonlocal closing
-        closing=True; stop.set(); root.destroy()
+        closing=True; stop.set(); remember(); root.destroy()
     root.protocol('WM_DELETE_WINDOW',close); root.after(500,tick); root.mainloop()
 
 
